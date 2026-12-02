@@ -1,5 +1,5 @@
 /**
- * GearBox Pro减速机参数化设计及建模系统 V5.0 — Electron Main Process
+ * GearBox Pro减速机参数化设计及建模系统 V6.0 — Electron Main Process
  */
 const path = require('path');
 const fs = require('fs');

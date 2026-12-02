@@ -1,5 +1,5 @@
 /**
- * GearBox Pro V5.0 Offline-Friendly Auto Updater (electron-updater)
+ * GearBox Pro V6.0 Offline-Friendly Auto Updater (electron-updater)
  *
  * Behavior:
  *  - Startup check is silent: if offline, portable build, or GitHub unreachable, it fails silently with zero popups.

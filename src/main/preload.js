@@ -1,5 +1,5 @@
 /**
- * GearBox Pro V5.0 Preload Script
+ * GearBox Pro V6.0 Preload Script
  * Strictly exposes a minimal, allowlisted IPC surface via contextBridge.
  * nodeIntegration is FALSE and contextIsolation is TRUE.
  */

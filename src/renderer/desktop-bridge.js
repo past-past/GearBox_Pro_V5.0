@@ -1,7 +1,7 @@
 /**
- * GearBox Pro V5.0 Desktop Renderer Bridge
+ * GearBox Pro V6.0 Desktop Renderer Bridge
  * Handles:
- *  - Parameter Project Save / Open (.gbpro) via native Electron dialogs
+ *  - Parameter Project Save / Open (.gbpro & .gbx.json) via native Electron dialogs
  *  - Help Documentation Modal
  *  - First-Run / Expired Offline Ed25519 License Activation Gate (silent when valid)
  *  - Application Menu Event Dispatch (File / View / Help)
@@ -23,46 +23,68 @@
 
   function serializeProjectState() {
     const raw = window.state || {};
+    const codeName = (raw.design && raw.design.codeName) ? String(raw.design.codeName) : 'GearBox_V6';
+    let v6Model = null;
+    if (window.__gearboxHooks && typeof window.__gearboxHooks.exportV6ProjectJson === 'function') {
+      try {
+        v6Model = JSON.parse(window.__gearboxHooks.exportV6ProjectJson());
+      } catch (e) {
+        console.warn('exportV6ProjectJson failed, falling back to flat state:', e);
+      }
+    }
     const cloned = {};
     const omitKeys = new Set(['design', 'lastPopupInterferenceSig']);
     for (const [k, v] of Object.entries(raw)) {
       if (omitKeys.has(k)) continue;
       cloned[k] = JSON.parse(JSON.stringify(v));
     }
-    const codeName = (raw.design && raw.design.codeName) ? String(raw.design.codeName) : 'GearBox_V5';
     return {
       format: 'GearBoxProProject',
-      schemaVersion: '5.0.8',
+      schemaVersion: '6.0.0',
       appName: 'GearBox Pro减速机参数化设计及建模系统',
       savedAt: new Date().toISOString(),
       codeName,
       theme: document.body.classList.contains('theme-industrial-light') ? 'light' : 'dark',
+      v6Model,
       parameters: cloned
     };
   }
 
   function applyImportedProject(projectData) {
-    if (!projectData || typeof projectData !== 'object' || !projectData.parameters || typeof projectData.parameters !== 'object') {
-      throw new Error('无效的 GearBox Pro 参数文件格式（缺少 parameters 字段）');
+    if (!projectData || typeof projectData !== 'object') {
+      throw new Error('无效的 GearBox Pro 参数文件格式');
     }
-    const target = window.state;
-    if (!target) {
-      throw new Error('设计状态尚未初始化');
-    }
-    const params = projectData.parameters;
-    for (const [k, v] of Object.entries(params)) {
-      if (k === 'design') continue;
-      if (Object.prototype.hasOwnProperty.call(target, k)) {
-        target[k] = v;
+    const hooks = window.__gearboxHooks || {};
+
+    if (projectData.v6Model && typeof hooks.importV6ProjectJson === 'function') {
+      hooks.importV6ProjectJson(JSON.stringify(projectData.v6Model));
+    } else if (projectData.inputs && projectData.inputs.topology && typeof hooks.importV6ProjectJson === 'function') {
+      // Support raw V6 .gbx.json files directly
+      hooks.importV6ProjectJson(JSON.stringify(projectData));
+    } else if (projectData.parameters && typeof projectData.parameters === 'object') {
+      // Legacy V5 .gbpro compatibility (assign directly onto Proxy without hasOwnProperty check)
+      const target = window.state;
+      if (!target) {
+        throw new Error('设计状态尚未初始化');
       }
+      const params = projectData.parameters;
+      for (const [k, v] of Object.entries(params)) {
+        if (k === 'design' || k === 'lastPopupInterferenceSig') continue;
+        try {
+          target[k] = v;
+        } catch (_) {}
+      }
+    } else {
+      throw new Error('无效的 GearBox Pro 参数文件格式（缺少 v6Model / parameters 字段）');
     }
+
     if (projectData.theme === 'dark') {
       document.body.classList.remove('theme-industrial-light');
     } else if (projectData.theme === 'light') {
       document.body.classList.add('theme-industrial-light');
     }
-    if (window.__gearboxHooks && typeof window.__gearboxHooks.syncAfterStateImport === 'function') {
-      window.__gearboxHooks.syncAfterStateImport();
+    if (typeof hooks.syncAfterStateImport === 'function') {
+      hooks.syncAfterStateImport();
     }
   }
 
@@ -195,10 +217,8 @@
       const status = await desktop.getLicenseStatus();
       licenseValid = Boolean(status && status.valid);
       if (!licenseValid) {
-        // 仅在首次未授权、授权失效或到期时弹窗
         showLicenseModal(status, false);
       } else {
-        // 授权有效时严格不弹窗、不在主界面显示任何授权信息
         hideLicenseModal();
       }
     } catch (err) {

@@ -1,5 +1,5 @@
 /**
- * GearBox Pro V5.0 Offline Ed25519 License Verifier
+ * GearBox Pro V6.0 Offline Ed25519 License Verifier
  *
  * Security model:
  *  - Only embeds the Ed25519 PUBLIC key (public.pem).

@@ -4,7 +4,7 @@ setlocal
 cd /d "%~dp0"
 
 echo ========================================================
-echo   GearBox Pro 授权签发管理服务器 - 一键启动
+echo   GearBox Pro V6.0 授权签发管理服务器 - 一键启动
 echo ========================================================
 echo.
 
@@ -16,17 +16,26 @@ if errorlevel 1 (
 )
 
 if not exist "%~dp0keys\private.pem" (
-  echo [错误] 未找到 keys\private.pem，请先从管理员受控备份恢复签发私钥。
+  echo [提示] 未检测到私钥文件 keys\private.pem，请先运行：node keygen.js
   pause
   exit /b 1
 )
 
-echo 管理员令牌将以隐藏方式输入，且至少需要 24 位。
-powershell -NoProfile -Command "$secure=Read-Host 'Admin token' -AsSecureString; $ptr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure); try { $token=[Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }; if ($token.Length -lt 24) { Write-Error 'Token must be at least 24 characters.'; exit 1 }; $env:LICENSE_SERVER_HOST='127.0.0.1'; $env:LICENSE_SERVER_PORT='8090'; $env:LICENSE_ADMIN_TOKEN=$token; $p=Start-Process -FilePath 'node' -ArgumentList 'server.js' -NoNewWindow -Wait -PassThru; exit $p.ExitCode"
-set "SERVER_EXIT_CODE=%ERRORLEVEL%"
+set "LICENSE_SERVER_HOST=127.0.0.1"
+set "LICENSE_SERVER_PORT=8090"
 
-if not "%SERVER_EXIT_CODE%"=="0" (
-  echo 授权服务器已退出，代码 %SERVER_EXIT_CODE%。
+set /p "LICENSE_ADMIN_TOKEN=请输入管理员口令（至少 12 位）: "
+if "%LICENSE_ADMIN_TOKEN%"=="" (
+  echo [错误] 管理员口令不能为空！
   pause
-  exit /b %SERVER_EXIT_CODE%
+  exit /b 1
 )
+
+echo.
+echo 正在启动授权签发服务器 (http://%LICENSE_SERVER_HOST%:%LICENSE_SERVER_PORT%)...
+echo 2 秒后将自动打开授权管理网页，关闭本窗口即可停止服务。
+echo.
+
+start "" cmd /c "timeout /t 2 /nobreak >nul && start http://%LICENSE_SERVER_HOST%:%LICENSE_SERVER_PORT%/"
+node "%~dp0server.js"
+pause

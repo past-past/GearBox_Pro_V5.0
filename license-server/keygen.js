@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * GearBox Pro V5.0 Ed25519 密钥对生成工具（仅在管理员受控环境中运行）
+ * GearBox Pro V6.0 Ed25519 密钥对生成工具（仅在管理员受控环境中运行）
  *  - 私钥保存到 license-server/keys/private.pem（严禁提交到 Git 或打包进客户端！）
  *  - 公钥同步保存到 license-server/keys/public.pem 与 src/main/license/public.pem
  */

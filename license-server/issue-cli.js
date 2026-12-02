@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * GearBox Pro V5.0 服务端命令行授权签发工具
+ * GearBox Pro V6.0 服务端命令行授权签发工具
  *
  * 单机绑定签发示例：
  *   node issue-cli.js --machine GBP-1A2B-3C4D-5E6F-7A8B --customer "示例重工有限公司" --expires 2027-12-31 --out ./client.gbplic
