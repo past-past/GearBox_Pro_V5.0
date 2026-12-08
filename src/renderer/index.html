@@ -17033,6 +17033,7 @@ Dim myFeature As Object
 Dim skSeg As Object
 Dim fso As Object
 Dim outDir As String
+Dim assyInsertedCount As Long
 
 Sub SafeCloseSketch(doc As Object)
     On Error Resume Next
@@ -17186,7 +17187,8 @@ Sub SaveSolidWorksDoc(fsObj As Object, doc As Object, filePath As String)
     If Not fsObj Is Nothing Then
         If fsObj.FileExists(filePath) Then fsObj.DeleteFile filePath, True
     End If
-    Dim errs As Long, warns As Long
+    Dim errs As Long: errs = CLng(0)
+    Dim warns As Long: warns = CLng(0)
     Dim ok As Boolean: ok = False
     If Not doc.Extension Is Nothing Then
         ok = doc.Extension.SaveAs(filePath, 0, 1, Nothing, errs, warns)
@@ -17240,26 +17242,42 @@ End Function
 
 Sub InsertAndAlignPartInAssy(app As Object, assy As Object, partPath As String, bx As Double, by As Double, bz As Double, fixIt As Boolean)
     On Error Resume Next
-    If assy Is Nothing Or partPath = "" Then Exit Sub
-    Dim errs As Long, warns As Long
-    Dim pDoc As Object
-    Set pDoc = app.OpenDoc6(partPath, 1, 1, "", errs, warns)
+    If app Is Nothing Or assy Is Nothing Or partPath = "" Then Exit Sub
+    If Not fso Is Nothing Then
+        If Not fso.FileExists(partPath) Then Exit Sub
+    End If
+
+    Dim errs As Long: errs = CLng(0)
+    Dim warns As Long: warns = CLng(0)
     Dim assyTitle As String
     assyTitle = assy.GetTitle
-    app.ActivateDoc2 assyTitle, True, errs
 
-    ' 1) Insert component at its EXACT bounding-box center (bx, by, bz) so SolidWorks drops it at global Origin (0,0,0) immediately!
+    ' Ensure the target Assembly document is strictly active BEFORE AddComponent5
+    app.ActivateDoc3 assyTitle, False, CLng(0), errs
+    app.ActivateDoc assyTitle
+
+    ' 1) Insert component directly from saved .SLDPRT (avoids OpenDoc6 stealing active window focus!)
     Dim comp As Object
     Set comp = Nothing
-    Set comp = assy.AddComponent5(partPath, 0, "", False, "", bx, by, bz)
+    Dim pDoc As Object
+    Set pDoc = Nothing
+    Set comp = assy.AddComponent5(partPath, CLng(0), "", False, "", CDbl(bx), CDbl(by), CDbl(bz))
     If comp Is Nothing Then
-        Set comp = assy.AddComponent4(partPath, "", bx, by, bz)
+        ' Fallback: open part silently into memory, then re-activate Assembly and insert
+        Set pDoc = app.OpenDoc6(partPath, CLng(1), CLng(1), "", errs, warns)
+        app.ActivateDoc3 assyTitle, False, CLng(0), errs
+        app.ActivateDoc assyTitle
+        Set comp = assy.AddComponent5(partPath, CLng(0), "", False, "", CDbl(bx), CDbl(by), CDbl(bz))
     End If
     If comp Is Nothing Then
-        Set comp = assy.AddComponent(partPath, bx, by, bz)
+        Set comp = assy.AddComponent4(partPath, "", CDbl(bx), CDbl(by), CDbl(bz))
+    End If
+    If comp Is Nothing Then
+        Set comp = assy.AddComponent(partPath, CDbl(bx), CDbl(by), CDbl(bz))
     End If
 
     If Not comp Is Nothing Then
+        assyInsertedCount = assyInsertedCount + 1
         assy.ClearSelection2 True
         If comp.Select2(False, 0) Then assy.UnfixComponent
         assy.ClearSelection2 True
@@ -17282,7 +17300,7 @@ Sub InsertAndAlignPartInAssy(app As Object, assy As Object, partPath As String, 
         assyBaseName = assyTitle
         If InStr(assyBaseName, ".") > 0 Then assyBaseName = Left(assyBaseName, InStrRev(assyBaseName, ".") - 1)
         Dim pIdx As Integer
-        Dim mateErr As Long
+        Dim mateErr As Long: mateErr = CLng(0)
         Dim mateFeat As Object
         Dim aPlaneName As String, cPlaneName As String
         For pIdx = 1 To 3
@@ -17290,11 +17308,11 @@ Sub InsertAndAlignPartInAssy(app As Object, assy As Object, partPath As String, 
             aPlaneName = GetStdPlaneName(assy, pIdx)
             cPlaneName = GetStdPlaneName(comp, pIdx)
             If aPlaneName <> "" And cPlaneName <> "" Then
-                If assy.Extension.SelectByID2(aPlaneName, "PLANE", 0, 0, 0, False, 1, Nothing, 0) Then
-                    If assy.Extension.SelectByID2(cPlaneName & "@" & comp.Name2 & "@" & assyBaseName, "PLANE", 0, 0, 0, True, 1, Nothing, 0) Then
-                        Set mateFeat = assy.AddMate5(0, 0, False, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, False, False, 0, mateErr)
+                If assy.Extension.SelectByID2(aPlaneName, "PLANE", 0, 0, 0, False, CLng(1), Nothing, CLng(0)) Then
+                    If assy.Extension.SelectByID2(cPlaneName & "@" & comp.Name2 & "@" & assyBaseName, "PLANE", 0, 0, 0, True, CLng(1), Nothing, CLng(0)) Then
+                        Set mateFeat = assy.AddMate5(CLng(0), CLng(0), False, CDbl(0.0), CDbl(0.0), CDbl(0.0), CDbl(0.0), CDbl(0.0), CDbl(0.0), CDbl(0.0), CDbl(0.0), False, False, CLng(0), mateErr)
                         If mateFeat Is Nothing Then
-                            Set mateFeat = assy.AddMate3(0, 0, False, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, False, mateErr)
+                            Set mateFeat = assy.AddMate3(CLng(0), CLng(0), False, CDbl(0.0), CDbl(0.0), CDbl(0.0), CDbl(0.0), CDbl(0.0), CDbl(0.0), CDbl(0.0), CDbl(0.0), False, mateErr)
                         End If
                     End If
                 End If
@@ -17903,9 +17921,13 @@ ${buildShaftsAndWheelsPartsVBA}
     End If
 
     ' ==================== ASSEMBLY: 自动创建总装配体 (.SLDASM) 并调入全部零件完成定位装配 ====================
+    assyInsertedCount = 0
     If IsAssemblyScope Then
         Set AssyDoc = CreateNewAssemblyDoc(swApp)
         If Not AssyDoc Is Nothing Then
+            ' 先保存装配体文件以确立 .SLDASM 路径与窗口标题，避免未保存文档激活失败导致装配体为空
+            SaveSolidWorksDoc fso, AssyDoc, outDir & "\\${assyFileName}"
+            swApp.ActivateDoc AssyDoc.GetTitle
 ${assyInsertLines.join('\n')}
             AssyDoc.EditRebuild3
             AssyDoc.ViewZoomtofit2
@@ -17918,7 +17940,7 @@ ${assyInsertLines.join('\n')}
     On Error GoTo 0
 
     If IsAssemblyScope Then
-        MsgBox "${d.codeName} SolidWorks 多零件建模与自动装配体 (${assyFileName}) 已完成！" & vbCrLf & "零件与装配体保存目录: " & outDir, vbInformation, "GearBox Studio Pro"
+        MsgBox "${d.codeName} SolidWorks 多零件建模与自动装配体 (${assyFileName}) 已完成（成功装入 " & assyInsertedCount & " 个零件）！" & vbCrLf & "零件与装配体保存目录: " & outDir, vbInformation, "GearBox Studio Pro"
     Else
         MsgBox "${d.codeName} SolidWorks 独立零件三维模型 (" & "${scope}" & ") 已完成！" & vbCrLf & "保存目录: " & outDir, vbInformation, "GearBox Studio Pro"
     End If
@@ -21870,14 +21892,28 @@ Call main()
 
     function initThreeJS() {
       const container = document.getElementById('threeViewportContainer');
+      if (!container) return;
+      if (typeof THREE === 'undefined') {
+        container.innerHTML = '<div style="padding:16px;font-size:12px;color:#475569;">3D 引擎 (./vendor/three.min.js) 未加载；请在 Electron 桌面端工程中运行（或先执行 npm run build:vendor）。其余参数计算与建模宏功能不受影响。</div>';
+        return;
+      }
       const w = container.clientWidth || 800;
       const h = container.clientHeight || 380;
 
-      scene = new THREE.Scene();
-      camera = new THREE.PerspectiveCamera(38, w / h, 1, 8000);
-      updateCameraFromSpherical();
+      try {
+        scene = new THREE.Scene();
+        camera = new THREE.PerspectiveCamera(38, w / h, 1, 8000);
+        updateCameraFromSpherical();
 
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      } catch (webglErr) {
+        console.error('[GearBox Pro] WebGL 3D 初始化失败，已降级跳过 3D 预览:', webglErr);
+        scene = null;
+        camera = null;
+        renderer = null;
+        container.innerHTML = '<div style="padding:16px;font-size:12px;color:#b45309;">当前环境不支持 WebGL 三维渲染，已自动降级（参数计算、2D 视图与 SolidWorks/CAD 自动建模均可正常使用）。</div>';
+        return;
+      }
       renderer.setSize(w, h);
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
       container.appendChild(renderer.domElement);
@@ -21936,7 +21972,7 @@ Call main()
       const isLight = document.body.classList.contains('theme-industrial-light');
       // 浅色模式采用工业级中性蓝灰画布 (#cfdbe8)，避免浅色透明箱盖与银灰轴段融于白色背景
       const bgHex = isLight ? 0xcfdbe8 : 0x0f172a;
-      if (scene) {
+      if (scene && typeof THREE !== 'undefined') {
         scene.background = new THREE.Color(bgHex);
       }
       if (renderer) {
@@ -21961,7 +21997,7 @@ Call main()
     }
 
     function rebuild3DGearboxScene(d) {
-      if (!gearboxGroup) return;
+      if (typeof THREE === 'undefined' || !gearboxGroup) return;
 
       while (gearboxGroup.children.length > 0) {
         gearboxGroup.remove(gearboxGroup.children[0]);
@@ -27177,7 +27213,11 @@ Call main()
     // 9. EVENT LISTENERS & INITIALIZATION
     // =========================================================================
     window.addEventListener('DOMContentLoaded', () => {
-      initThreeJS();
+      try {
+        initThreeJS();
+      } catch (err) {
+        console.error('[GearBox Pro] initThreeJS error:', err);
+      }
       updateAllUI();
 
       function syncTopologyButtons() {
