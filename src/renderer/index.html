@@ -2265,11 +2265,11 @@
             </div>
             <div class="flex flex-wrap items-center gap-2">
               <select id="selectSWModelScope" class="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-sky-300 font-medium focus:outline-none focus:border-sky-400">
-                <option value="all" selected>整机开式总成（下箱座 + 轴承座 + 齿轮轴系 · 自动装配体）</option>
-                <option value="full_closed">整机合箱总成（下箱座 + 上箱盖 + 轴承座 + 齿轮轴系 · 自动装配体）</option>
-                <option value="housing">下箱座与轴承座结构</option>
-                <option value="cast_cover">铸件箱盖</option>
-                <option value="welded_cover">焊接件箱盖</option>
+                <option value="all" selected>整机开式总成（下箱体 + 齿轮齿轴 + 端盖 · 自动装配体）</option>
+                <option value="full_closed">整机合箱总成（下箱体 + 上箱盖 + 齿轮齿轴 + 端盖 · 自动装配体）</option>
+                <option value="housing">下箱体结构</option>
+                <option value="cast_cover">铸件上箱盖</option>
+                <option value="welded_cover">焊接件上箱盖</option>
                 <option value="shafts_gears">各级传动齿轮与阶梯轴系总成（自动装配体）</option>
               </select>
               <div class="flex items-center gap-1.5 bg-slate-950 p-1 rounded-lg border border-slate-800">
@@ -4675,10 +4675,12 @@
     // GB/T 1096-2003 Standard Flat Key Preferred Lengths L (mm)
     const STD_GB1096_KEY_LENGTHS = [
       12, 14, 16, 18, 20, 22, 25, 28, 32, 36, 40, 45, 50, 56, 63, 70, 80, 90,
-      100, 110, 125, 140, 160, 180, 200, 220, 250, 280, 320, 360, 400
+      100, 110, 125, 140, 160, 180, 200, 220, 250, 280, 315, 355, 400, 450, 500
     ];
-    function snapGB1096KeyLength(segLen) {
-      const targetL = Math.max(12, segLen - Math.max(6, Math.round(segLen * 0.14)));
+    function snapGB1096KeyLength(segLen, bKey, isOuterExt) {
+      const margin = isOuterExt ? Math.max(6, Math.round(segLen * 0.10)) : Math.max(4, Math.round(segLen * 0.08));
+      const minAllow = Math.max(12, (bKey || 8) + 2);
+      const targetL = Math.max(minAllow, segLen - margin);
       let best = STD_GB1096_KEY_LENGTHS[0];
       for (let i = 0; i < STD_GB1096_KEY_LENGTHS.length; i++) {
         if (STD_GB1096_KEY_LENGTHS[i] <= targetL) best = STD_GB1096_KEY_LENGTHS[i];
@@ -6965,10 +6967,10 @@
         sh.d_ext = hasExt ? d_s1_nom : d_s3;
         sh.l_ext = l_s1;
         const kwExtFull = hasExt ? lookupKeywayFull(d_s1_nom) : null;
-        const kwExtLen = hasExt ? snapGB1096KeyLength(l_s1) : 0;
+        const kwExtLen = hasExt ? snapGB1096KeyLength(l_s1, kwExtFull ? kwExtFull.b : 10, true) : 0;
         const kwExtSpecFull = (hasExt && kwExtFull) ? `${kwExtFull.b}×${kwExtFull.h}×${kwExtLen}` : '';
         const kwWheelFull = hasDrivenLargeWheel ? lookupKeywayFull(d_s4) : null;
-        const kwWheelLen = hasDrivenLargeWheel ? snapGB1096KeyLength(l_wheel_seat) : 0;
+        const kwWheelLen = hasDrivenLargeWheel ? snapGB1096KeyLength(l_wheel_seat, kwWheelFull ? kwWheelFull.b : 12, false) : 0;
         const kwWheelSpecFull = (hasDrivenLargeWheel && kwWheelFull) ? `${kwWheelFull.b}×${kwWheelFull.h}×${kwWheelLen}` : '';
 
         let reportKeySummary = '';
@@ -15968,6 +15970,64 @@ ${xrefOffset}
         return `Part.FeatureManager.FeatureExtrusion2(True, False, False, 0, 0, ${lenM}, 0.01, False, False, False, False, 0, 0, False, False, False, False, True, True, True, 3, ${offM}, ${flipOff})`;
       };
 
+      // Helper: Mill an authentic GB/T 1096-2003 Type-A (A型双圆头) flat keyway slot from Plane 2 (Top Plane, XZ)
+      //   - Plane 2 sketch: u = +3D X, v = -3D Z, Normal = +3D Y
+      //   - FeatureCut3 with Dir = False cuts downward (-Y) from top of shaft (cy + d/2 + 2mm) by (t1 + 2mm),
+      //     producing exact GB/T 1096 flat floor at Y = cy + d/2 - t1 and two semicircular ends of radius R = b/2!
+      const buildTypeAKeywayCutVBA = ({ axis, axisCenter1M, axisCenter2M, cyM, shaftDiaMm, segStartMm, segEndMm, kwObj, lKeyMm, titleComment }) => {
+        const R = kwObj.b / 2000; // meters
+        const L_m = lKeyMm / 1000;
+        const midM = 0.5 * (segStartMm + segEndMm) / 1000;
+        const p1M = midM - L_m * 0.5;
+        const p2M = midM + L_m * 0.5;
+        const yStartM = cyM + (shaftDiaMm * 0.5 + 2.0) / 1000;
+        const cutDepthM = (kwObj.t1 + 2.0) / 1000;
+        const yOffStr = Math.abs(yStartM).toFixed(5);
+        const yFlipStr = (yStartM < 0) ? 'True' : 'False';
+
+        let sketchLines = '';
+        if (axis === 'X') {
+          // Shaft runs along X at Z = axisCenter2M (meters); Plane 2 sketch v = -Z
+          const vC = -axisCenter2M;
+          const vLo = (vC - R).toFixed(5);
+          const vHi = (vC + R).toFixed(5);
+          const vCStr = vC.toFixed(5);
+          const uMin = p1M.toFixed(5);
+          const uMax = p2M.toFixed(5);
+          const uA = (p1M + R).toFixed(5);
+          const uB = (p2M - R).toFixed(5);
+          sketchLines = `            Part.SketchManager.CreateLine ${uA}, ${vHi}, 0, ${uB}, ${vHi}, 0
+            Part.SketchManager.CreateLine ${uB}, ${vLo}, 0, ${uA}, ${vLo}, 0
+            Part.SketchManager.Create3PointArc ${uB}, ${vHi}, 0, ${uB}, ${vLo}, 0, ${uMax}, ${vCStr}, 0
+            Part.SketchManager.Create3PointArc ${uA}, ${vLo}, 0, ${uA}, ${vHi}, 0, ${uMin}, ${vCStr}, 0`;
+        } else {
+          // Shaft runs along Z at X = axisCenter1M (meters); Plane 2 sketch u = X, v = -Z
+          const uC = axisCenter1M;
+          const uL = (uC - R).toFixed(5);
+          const uR = (uC + R).toFixed(5);
+          const uCStr = uC.toFixed(5);
+          const vMin = (-p2M).toFixed(5);
+          const vMax = (-p1M).toFixed(5);
+          const vA = (-p2M + R).toFixed(5);
+          const vB = (-p1M - R).toFixed(5);
+          sketchLines = `            Part.SketchManager.CreateLine ${uL}, ${vA}, 0, ${uL}, ${vB}, 0
+            Part.SketchManager.CreateLine ${uR}, ${vB}, 0, ${uR}, ${vA}, 0
+            Part.SketchManager.Create3PointArc ${uL}, ${vB}, 0, ${uR}, ${vB}, 0, ${uCStr}, ${vMax}, 0
+            Part.SketchManager.Create3PointArc ${uR}, ${vA}, 0, ${uL}, ${vA}, 0, ${uCStr}, ${vMin}, 0`;
+        }
+
+        return `
+        ' --- ${titleComment} (GB/T 1096 A型双圆头平键 ${kwObj.b}×${kwObj.h}×${lKeyMm}mm, 轴槽深 t1=${kwObj.t1}mm) ---
+        If SelectStdPlane(Part, 2) Then
+            Part.SketchManager.InsertSketch True
+            Part.SketchManager.AddToDB = True
+${sketchLines}
+            Part.SketchManager.AddToDB = False
+            Set myFeature = Part.FeatureManager.FeatureCut3(True, False, False, 0, 0, ${cutDepthM.toFixed(5)}, 0.005, False, False, False, False, 0, 0, False, False, False, False, False, True, True, True, True, False, 3, ${yOffStr}, ${yFlipStr})
+            SafeCloseSketch Part
+        End If`;
+      };
+
       const individualShaftParts = [];
       const individualWheelParts = [];
 
@@ -16104,21 +16164,20 @@ ${xrefOffset}
             SafeCloseSketch Part
         End If` + ((!sh.isSplineShaft && !sh.isHollowShaft && stp.l_s1 > 16) ? (() => {
           const kwO = lookupKeywayFull(stp.d_s1);
-          const lKeyO = snapGB1096KeyLength(Math.max(12, stp.l_s1 - 12));
-          const xKeyRightM = 0.5 * (xSealStartM + xExtStartM) + (lKeyO / 2000);
-          const halfBO = (kwO.b / 2000).toFixed(5);
-          const yBotO = ((stp.d_s1 * 0.5 - kwO.t1) / 1000).toFixed(5);
-          const yTopO = ((stp.d_s1 * 0.5 + 3.0) / 1000).toFixed(5);
-          return `
-        ' --- 外伸段国标平键槽 GB/T 1096 (键 ${kwO.b}×${kwO.h}×${lKeyO}mm, 轴槽深 t1=${kwO.t1}mm) ---
-        If SelectStdPlane(Part, 3) Then
-            Part.SketchManager.InsertSketch True
-            Part.SketchManager.AddToDB = True
-            Part.SketchManager.CreateCornerRectangle -${halfBO}, ${yBotO}, 0, ${halfBO}, ${yTopO}, 0
-            Part.SketchManager.AddToDB = False
-            Set myFeature = Part.FeatureManager.FeatureCut3(True, False, True, 0, 0, ${(lKeyO / 1000).toFixed(5)}, 0.005, False, False, False, False, 0, 0, False, False, False, False, False, True, True, True, True, False, 3, ${Math.abs(xKeyRightM).toFixed(5)}, ${xKeyRightM < 0 ? 'True' : 'False'})
-            SafeCloseSketch Part
-        End If`;
+          const cChO = stp.d_s1 <= 30 ? 1.5 : (stp.d_s1 <= 65 ? 2.0 : 3.0);
+          const lKeyO = snapGB1096KeyLength(stp.l_s1, kwO.b, true);
+          return buildTypeAKeywayCutVBA({
+            axis: 'X',
+            axisCenter1M: 0,
+            axisCenter2M: (g1.zPinion || 0) / 1000,
+            cyM: 0,
+            shaftDiaMm: stp.d_s1,
+            segStartMm: xExtStartM * 1000 + cChO,
+            segEndMm: xSealStartM * 1000,
+            kwObj: kwO,
+            lKeyMm: lKeyO,
+            titleComment: '正交输入轴外伸段平键槽'
+          });
         })() : '') + (stp.shaftType === 'hollow_key' && stp.d_hollow_bore > 0 ? `
         ' --- 正交输入轴空心通孔切除 (Φ${stp.d_hollow_bore}mm H7 贯穿内孔) ---
         If SelectStdPlane(Part, 3) Then
@@ -16178,24 +16237,21 @@ ${xrefOffset}
                 let kwCutExtVBA = '';
                 if (!sh.isSplineShaft && !sh.isHollowShaft && wSegMm > 16) {
                   const kwE = lookupKeywayFull(s.dia);
-                  const lKeyE = snapGB1096KeyLength(Math.max(12, wSegMm - 10));
-                  const kStartM = (zMidMm - lKeyE * 0.5) / 1000;
-                  const kOffM = Math.abs(kStartM).toFixed(5);
-                  const kFlip = (kStartM < 0) ? 'True' : 'False';
-                  const x1K = (cx - kwE.b / 2000).toFixed(5);
-                  const x2K = (cx + kwE.b / 2000).toFixed(5);
-                  const y1K = (cy + (s.dia * 0.5 - kwE.t1) / 1000).toFixed(5);
-                  const y2K = (cy + (s.dia * 0.5 + 3.0) / 1000).toFixed(5);
-                  kwCutExtVBA = `
-        ' --- 外伸段国标平键槽 GB/T 1096 (键 ${kwE.b}×${kwE.h}×${lKeyE}mm, 轴槽深 t1=${kwE.t1}mm) ---
-        If SelectStdPlane(Part, ${planeId}) Then
-            Part.SketchManager.InsertSketch True
-            Part.SketchManager.AddToDB = True
-            Part.SketchManager.CreateCornerRectangle ${x1K}, ${y1K}, 0, ${x2K}, ${y2K}, 0
-            Part.SketchManager.AddToDB = False
-            Set myFeature = Part.FeatureManager.FeatureCut3(True, False, False, 0, 0, ${(lKeyE / 1000).toFixed(5)}, 0.005, False, False, False, False, 0, 0, False, False, False, False, False, True, True, True, True, False, 3, ${kOffM}, ${kFlip})
-            SafeCloseSketch Part
-        End If`;
+                  const lKeyE = snapGB1096KeyLength(wSegMm, kwE.b, true);
+                  const cylStartMm = isNegEnd ? (s.z1 + cCh) : s.z1;
+                  const cylEndMm = isNegEnd ? s.z2 : (s.z2 - cCh);
+                  kwCutExtVBA = buildTypeAKeywayCutVBA({
+                    axis: (bType === 'lr_worm') ? 'X' : 'Z',
+                    axisCenter1M: (bType === 'lr_worm') ? 0 : xFromCenter,
+                    axisCenter2M: 0,
+                    cyM: yFromSplit,
+                    shaftDiaMm: s.dia,
+                    segStartMm: cylStartMm,
+                    segEndMm: cylEndMm,
+                    kwObj: kwE,
+                    lKeyMm: lKeyE,
+                    titleComment: '外伸段平键槽'
+                  });
                 }
                 return `
         ' --- 轴段 [${s.id}]: Φ${s.dia}mm × ${wSegMm.toFixed(1)}mm (含轴端45°倒角 C${cCh}) ---
@@ -16225,24 +16281,19 @@ ${xrefOffset}
               let kwCutWheelSeatVBA = '';
               if (s.isWheelSeat && wSegMm > 14) {
                 const kwW = lookupKeywayFull(s.dia);
-                const lKeyW = snapGB1096KeyLength(Math.max(12, wSegMm - 6));
-                const kStartM = (zMidMm - lKeyW * 0.5) / 1000;
-                const kOffM = Math.abs(kStartM).toFixed(5);
-                const kFlip = (kStartM < 0) ? 'True' : 'False';
-                const x1K = (cx - kwW.b / 2000).toFixed(5);
-                const x2K = (cx + kwW.b / 2000).toFixed(5);
-                const y1K = (cy + (s.dia * 0.5 - kwW.t1) / 1000).toFixed(5);
-                const y2K = (cy + (s.dia * 0.5 + 3.0) / 1000).toFixed(5);
-                kwCutWheelSeatVBA = `
-        ' --- 大齿轮配合段国标平键槽 GB/T 1096 (键 ${kwW.b}×${kwW.h}×${lKeyW}mm, 轴槽深 t1=${kwW.t1}mm, 与大轮轮毂键槽100%对齐) ---
-        If SelectStdPlane(Part, ${planeId}) Then
-            Part.SketchManager.InsertSketch True
-            Part.SketchManager.AddToDB = True
-            Part.SketchManager.CreateCornerRectangle ${x1K}, ${y1K}, 0, ${x2K}, ${y2K}, 0
-            Part.SketchManager.AddToDB = False
-            Set myFeature = Part.FeatureManager.FeatureCut3(True, False, False, 0, 0, ${(lKeyW / 1000).toFixed(5)}, 0.005, False, False, False, False, 0, 0, False, False, False, False, False, True, True, True, True, False, 3, ${kOffM}, ${kFlip})
-            SafeCloseSketch Part
-        End If`;
+                const lKeyW = snapGB1096KeyLength(wSegMm, kwW.b, false);
+                kwCutWheelSeatVBA = buildTypeAKeywayCutVBA({
+                  axis: (bType === 'lr_worm') ? 'X' : 'Z',
+                  axisCenter1M: (bType === 'lr_worm') ? 0 : xFromCenter,
+                  axisCenter2M: 0,
+                  cyM: yFromSplit,
+                  shaftDiaMm: s.dia,
+                  segStartMm: s.z1,
+                  segEndMm: s.z2,
+                  kwObj: kwW,
+                  lKeyMm: lKeyW,
+                  titleComment: '大齿轮配合段平键槽(与大轮轮毂键槽100%对齐)'
+                });
               }
               return `
         ' --- 轴段 [${s.id}]: Φ${s.dia}mm × ${wSegMm.toFixed(1)}mm (Z: ${s.z1.toFixed(1)} ~ ${s.z2.toFixed(1)}mm) ---
@@ -16889,7 +16940,8 @@ ${outShPart.vba}`;
         });
       }
 
-      // Build VBA blocks for creating & saving each individual Shaft Part and Driven Wheel Part
+      // 建模零件范围：下箱体、上箱盖、齿轮齿轴、端盖透盖（轴承、环类、油封等标准件无需建模与装配）
+      const includeEndCaps = (scope === 'all' || scope === 'full_closed');
       const buildShaftsAndWheelsPartsVBA = (d.isPlanetary ? [
         ...planetaryParts.map(pp => `
         ' ==================== 创建并保存行星减速机独立零件: ${pp.fileName} (${pp.title}) ====================
@@ -16899,29 +16951,13 @@ ${outShPart.vba}`;
 ${pp.vba}
             FinalizeAndSavePart fso, Part, outDir & "\\${pp.fileName}"
         End If`),
-        ...auxBearingSpacerParts.map(bp => `
-        ' ==================== 创建并保存轴承与定距环零件: ${bp.fileName} (${bp.title}) ====================
-        Set Part = CreateNewPartDoc(swApp)
-        If Not Part Is Nothing Then
-            ImportAllEquations Part
-${bp.vba}
-            FinalizeAndSavePart fso, Part, outDir & "\\${bp.fileName}"
-        End If`),
-        ...auxEndCapParts.map(cp => `
-        ' ==================== 创建并保存轴承端盖零件: ${cp.fileName} (${cp.title}) ====================
+        ...(includeEndCaps ? auxEndCapParts : []).map(cp => `
+        ' ==================== 创建并保存端盖透盖零件: ${cp.fileName} (${cp.title}) ====================
         Set Part = CreateNewPartDoc(swApp)
         If Not Part Is Nothing Then
             ImportAllEquations Part
 ${cp.vba}
             FinalizeAndSavePart fso, Part, outDir & "\\${cp.fileName}"
-        End If`),
-        ...auxOilSealParts.map(op => `
-        ' ==================== 创建并保存国标骨架油封零件: ${op.fileName} (${op.title}) ====================
-        Set Part = CreateNewPartDoc(swApp)
-        If Not Part Is Nothing Then
-            ImportAllEquations Part
-${op.vba}
-            FinalizeAndSavePart fso, Part, outDir & "\\${op.fileName}"
         End If`)
       ] : [
         ...individualShaftParts.map(sp => `
@@ -16940,47 +16976,27 @@ ${sp.vba}
 ${wp.vba}
             FinalizeAndSavePart fso, Part, outDir & "\\${wp.fileName}"
         End If`),
-        ...auxBearingSpacerParts.map(bp => `
-        ' ==================== 创建并保存轴承与定距环零件: ${bp.fileName} (${bp.title}) ====================
-        Set Part = CreateNewPartDoc(swApp)
-        If Not Part Is Nothing Then
-            ImportAllEquations Part
-${bp.vba}
-            FinalizeAndSavePart fso, Part, outDir & "\\${bp.fileName}"
-        End If`),
-        ...auxEndCapParts.map(cp => `
-        ' ==================== 创建并保存轴承端盖零件: ${cp.fileName} (${cp.title}) ====================
+        ...(includeEndCaps ? auxEndCapParts : []).map(cp => `
+        ' ==================== 创建并保存端盖透盖零件: ${cp.fileName} (${cp.title}) ====================
         Set Part = CreateNewPartDoc(swApp)
         If Not Part Is Nothing Then
             ImportAllEquations Part
 ${cp.vba}
             FinalizeAndSavePart fso, Part, outDir & "\\${cp.fileName}"
-        End If`),
-        ...auxOilSealParts.map(op => `
-        ' ==================== 创建并保存国标骨架油封零件: ${op.fileName} (${op.title}) ====================
-        Set Part = CreateNewPartDoc(swApp)
-        If Not Part Is Nothing Then
-            ImportAllEquations Part
-${op.vba}
-            FinalizeAndSavePart fso, Part, outDir & "\\${op.fileName}"
         End If`)
       ]).join('\n');
 
-      // Build VBA block for inserting all generated .SLDPRT files into the master .SLDASM Assembly
+      // Build VBA block for inserting modeled .SLDPRT files into the master .SLDASM Assembly
       const assyInsertLines = [];
       if (d.isPlanetary) {
         planetaryParts.forEach(pp => {
           assyInsertLines.push(`            InsertAndAlignPartInAssy swApp, AssyDoc, outDir & "\\${pp.fileName}", ${pp.bx}, ${pp.by}, ${pp.bz}, True`);
         });
-        auxBearingSpacerParts.forEach(bp => {
-          assyInsertLines.push(`            InsertAndAlignPartInAssy swApp, AssyDoc, outDir & "\\${bp.fileName}", ${bp.bx}, ${bp.by}, ${bp.bz}, True`);
-        });
-        auxEndCapParts.forEach(cp => {
-          assyInsertLines.push(`            InsertAndAlignPartInAssy swApp, AssyDoc, outDir & "\\${cp.fileName}", ${cp.bx}, ${cp.by}, ${cp.bz}, True`);
-        });
-        auxOilSealParts.forEach(op => {
-          assyInsertLines.push(`            InsertAndAlignPartInAssy swApp, AssyDoc, outDir & "\\${op.fileName}", ${op.bx}, ${op.by}, ${op.bz}, True`);
-        });
+        if (includeEndCaps) {
+          auxEndCapParts.forEach(cp => {
+            assyInsertLines.push(`            InsertAndAlignPartInAssy swApp, AssyDoc, outDir & "\\${cp.fileName}", ${cp.bx}, ${cp.by}, ${cp.bz}, True`);
+          });
+        }
       } else {
         if (buildHousing) {
           assyInsertLines.push(`            InsertAndAlignPartInAssy swApp, AssyDoc, outDir & "\\01_LowerHousing_${safeCode}.SLDPRT", 0.0, ${(-h.H_center / 2000).toFixed(5)}, 0.0, True`);
@@ -16996,15 +17012,11 @@ ${op.vba}
           individualWheelParts.forEach(wp => {
             assyInsertLines.push(`            InsertAndAlignPartInAssy swApp, AssyDoc, outDir & "\\${wp.fileName}", ${wp.bx}, ${wp.by}, ${wp.bz}, True`);
           });
-          auxBearingSpacerParts.forEach(bp => {
-            assyInsertLines.push(`            InsertAndAlignPartInAssy swApp, AssyDoc, outDir & "\\${bp.fileName}", ${bp.bx}, ${bp.by}, ${bp.bz}, True`);
-          });
-          auxEndCapParts.forEach(cp => {
-            assyInsertLines.push(`            InsertAndAlignPartInAssy swApp, AssyDoc, outDir & "\\${cp.fileName}", ${cp.bx}, ${cp.by}, ${cp.bz}, True`);
-          });
-          auxOilSealParts.forEach(op => {
-            assyInsertLines.push(`            InsertAndAlignPartInAssy swApp, AssyDoc, outDir & "\\${op.fileName}", ${op.bx}, ${op.by}, ${op.bz}, True`);
-          });
+          if (includeEndCaps) {
+            auxEndCapParts.forEach(cp => {
+              assyInsertLines.push(`            InsertAndAlignPartInAssy swApp, AssyDoc, outDir & "\\${cp.fileName}", ${cp.bx}, ${cp.by}, ${cp.bz}, True`);
+            });
+          }
         }
       }
 
@@ -17034,6 +17046,9 @@ Dim skSeg As Object
 Dim fso As Object
 Dim outDir As String
 Dim assyInsertedCount As Long
+Dim cachedPartTpl As String
+Dim cachedAsmTpl As String
+Dim gClosePartAfterSave As Boolean
 
 Sub SafeCloseSketch(doc As Object)
     On Error Resume Next
@@ -17132,19 +17147,69 @@ Function SelectCompStdPlane(comp As Object, planeIdx As Integer, appendSel As Bo
     On Error GoTo 0
 End Function
 
+Function FindSolidWorksTemplate(app As Object, docType As Integer) As String
+    On Error Resume Next
+    FindSolidWorksTemplate = ""
+    Dim ext As String
+    If docType = 2 Then ext = ".asmdot" Else ext = ".prtdot"
+    Dim prefIdx As Long
+    If docType = 2 Then prefIdx = CLng(9) Else prefIdx = CLng(8)
+
+    Dim tpl As String
+    tpl = app.GetUserPreferenceStringValue(prefIdx)
+    If tpl <> "" And Not fso Is Nothing Then
+        If fso.FileExists(tpl) Then
+            FindSolidWorksTemplate = tpl
+            On Error GoTo 0
+            Exit Function
+        End If
+    End If
+
+    tpl = app.GetDocumentTemplate(CLng(docType), "", CLng(0), CDbl(0), CDbl(0))
+    If tpl <> "" And Not fso Is Nothing Then
+        If fso.FileExists(tpl) Then
+            FindSolidWorksTemplate = tpl
+            On Error GoTo 0
+            Exit Function
+        End If
+    End If
+
+    ' Scan SolidWorks default template folders (no manual dialog needed!)
+    If Not fso Is Nothing Then
+        Dim baseDirs(2)
+        baseDirs(0) = app.GetUserPreferenceStringValue(CLng(14))
+        baseDirs(1) = app.GetDataFolder(CLng(0))
+        baseDirs(2) = app.GetExecutablePath() & "\lang\chinese-simplified\Tutorial"
+        Dim di As Integer
+        For di = 0 To 2
+            If baseDirs(di) <> "" And fso.FolderExists(baseDirs(di)) Then
+                Dim fld As Object, fItem As Object
+                Set fld = fso.GetFolder(baseDirs(di))
+                For Each fItem In fld.Files
+                    If LCase(Right(fItem.Name, Len(ext))) = ext Then
+                        FindSolidWorksTemplate = fItem.Path
+                        On Error GoTo 0
+                        Exit Function
+                    End If
+                Next
+            End If
+        Next
+    End If
+    On Error GoTo 0
+End Function
+
 Function CreateNewPartDoc(app As Object) As Object
     On Error Resume Next
     Dim doc As Object
     Set doc = Nothing
-    Dim defaultTemplate As String
-    defaultTemplate = app.GetUserPreferenceStringValue(8)
-    If defaultTemplate <> "" Then
-        Set doc = app.NewDocument(defaultTemplate, 0, 0, 0)
+    If cachedPartTpl = "" Then cachedPartTpl = FindSolidWorksTemplate(app, 1)
+    If cachedPartTpl <> "" Then
+        Set doc = app.NewDocument(cachedPartTpl, CLng(0), CDbl(0), CDbl(0))
     End If
     If doc Is Nothing Then
         Dim fallbackTpl As String
-        fallbackTpl = app.GetDocumentTemplate(1, "", 0, 0, 0)
-        If fallbackTpl <> "" Then Set doc = app.NewDocument(fallbackTpl, 0, 0, 0)
+        fallbackTpl = app.GetDocumentTemplate(CLng(1), "", CLng(0), CDbl(0), CDbl(0))
+        If fallbackTpl <> "" Then Set doc = app.NewDocument(fallbackTpl, CLng(0), CDbl(0), CDbl(0))
     End If
     If doc Is Nothing Then Set doc = app.NewPart()
     Set CreateNewPartDoc = doc
@@ -17155,15 +17220,14 @@ Function CreateNewAssemblyDoc(app As Object) As Object
     On Error Resume Next
     Dim doc As Object
     Set doc = Nothing
-    Dim defaultAsmTpl As String
-    defaultAsmTpl = app.GetUserPreferenceStringValue(9)
-    If defaultAsmTpl <> "" Then
-        Set doc = app.NewDocument(defaultAsmTpl, 0, 0, 0)
+    If cachedAsmTpl = "" Then cachedAsmTpl = FindSolidWorksTemplate(app, 2)
+    If cachedAsmTpl <> "" Then
+        Set doc = app.NewDocument(cachedAsmTpl, CLng(0), CDbl(0), CDbl(0))
     End If
     If doc Is Nothing Then
         Dim fallbackAsmTpl As String
-        fallbackAsmTpl = app.GetDocumentTemplate(2, "", 0, 0, 0)
-        If fallbackAsmTpl <> "" Then Set doc = app.NewDocument(fallbackAsmTpl, 0, 0, 0)
+        fallbackAsmTpl = app.GetDocumentTemplate(CLng(2), "", CLng(0), CDbl(0), CDbl(0))
+        If fallbackAsmTpl <> "" Then Set doc = app.NewDocument(fallbackAsmTpl, CLng(0), CDbl(0), CDbl(0))
     End If
     If doc Is Nothing Then Set doc = app.NewAssembly()
     Set CreateNewAssemblyDoc = doc
@@ -17187,15 +17251,12 @@ Sub SaveSolidWorksDoc(fsObj As Object, doc As Object, filePath As String)
     If Not fsObj Is Nothing Then
         If fsObj.FileExists(filePath) Then fsObj.DeleteFile filePath, True
     End If
-    Dim errs As Long: errs = CLng(0)
-    Dim warns As Long: warns = CLng(0)
-    Dim ok As Boolean: ok = False
-    If Not doc.Extension Is Nothing Then
-        ok = doc.Extension.SaveAs(filePath, 0, 1, Nothing, errs, warns)
-    End If
-    If Not ok Then doc.SaveAs3 filePath, 0, 1
-    If Not ok Then doc.SaveAs2 filePath, 0, True, False
-    If Not ok Then doc.SaveAs filePath
+    doc.SaveAs3 filePath, CLng(0), CLng(1)
+    Dim savedOk As Boolean: savedOk = False
+    If Not fsObj Is Nothing Then savedOk = fsObj.FileExists(filePath)
+    If Not savedOk Then doc.SaveAs2 filePath, CLng(0), True, False
+    If Not fsObj Is Nothing Then savedOk = fsObj.FileExists(filePath)
+    If Not savedOk Then doc.SaveAs filePath
     On Error GoTo 0
 End Sub
 
@@ -17212,7 +17273,8 @@ Sub FinalizeAndSavePart(fsObj As Object, doc As Object, filePath As String)
     doc.EditRebuild3
     doc.ViewZoomtofit2
     SaveSolidWorksDoc fsObj, doc, filePath
-    If Not swApp Is Nothing Then
+    ' 仅在总装配体模式下关闭中间单件文档，避免多窗口焦点抢占与句柄冲突；单件建模（下箱体/铸件箱盖/焊接箱盖）保持窗口打开！
+    If gClosePartAfterSave And Not swApp Is Nothing Then
         Dim docTitle As String
         docTitle = doc.GetTitle
         If docTitle <> "" Then swApp.CloseDoc docTitle
@@ -17247,28 +17309,26 @@ Sub InsertAndAlignPartInAssy(app As Object, assy As Object, partPath As String, 
         If Not fso.FileExists(partPath) Then Exit Sub
     End If
 
-    Dim errs As Long: errs = CLng(0)
-    Dim warns As Long: warns = CLng(0)
     Dim assyTitle As String
     assyTitle = assy.GetTitle
 
-    ' Ensure the target Assembly document is strictly active BEFORE AddComponent5
-    app.ActivateDoc3 assyTitle, False, CLng(0), errs
-    app.ActivateDoc assyTitle
-
-    ' 1) Insert component directly from saved .SLDPRT (avoids OpenDoc6 stealing active window focus!)
-    Dim comp As Object
-    Set comp = Nothing
+    ' SolidWorks AddComponent5 requires the part to be loaded in memory!
+    ' Use app.OpenDoc (zero ByRef Long args -> 100% VBScript & VBA compatible), then switch back to AssyDoc via app.ActivateDoc.
     Dim pDoc As Object
     Set pDoc = Nothing
-    Set comp = assy.AddComponent5(partPath, CLng(0), "", False, "", CDbl(bx), CDbl(by), CDbl(bz))
-    If comp Is Nothing Then
-        ' Fallback: open part silently into memory, then re-activate Assembly and insert
+    Set pDoc = app.OpenDoc(partPath, CLng(1))
+    If pDoc Is Nothing Then
+        Dim errs As Long: errs = CLng(0)
+        Dim warns As Long: warns = CLng(0)
         Set pDoc = app.OpenDoc6(partPath, CLng(1), CLng(1), "", errs, warns)
-        app.ActivateDoc3 assyTitle, False, CLng(0), errs
-        app.ActivateDoc assyTitle
-        Set comp = assy.AddComponent5(partPath, CLng(0), "", False, "", CDbl(bx), CDbl(by), CDbl(bz))
     End If
+
+    app.ActivateDoc assyTitle
+
+    ' 1) Insert component into active Assembly
+    Dim comp As Object
+    Set comp = Nothing
+    Set comp = assy.AddComponent5(partPath, CLng(0), "", False, "", CDbl(bx), CDbl(by), CDbl(bz))
     If comp Is Nothing Then
         Set comp = assy.AddComponent4(partPath, "", CDbl(bx), CDbl(by), CDbl(bz))
     End If
@@ -17433,6 +17493,7 @@ Sub main()
     Dim BuildUpperCover As Boolean:     BuildUpperCover = ${(buildUpperCover && !d.isPlanetary) ? 'True' : 'False'}
     Dim BuildShaftsAndGears As Boolean: BuildShaftsAndGears = ${buildShaftsGears ? 'True' : 'False'}
     Dim IsAssemblyScope As Boolean:     IsAssemblyScope = ${isAssemblyMode ? 'True' : 'False'}
+    gClosePartAfterSave = IsAssemblyScope
 
     ' ==================== 箱体与轴承座核心尺寸 (mm -> m) ====================
     Dim delta As Double:      delta = ${(h.delta / 1000).toFixed(5)}
@@ -18419,15 +18480,8 @@ Call main()
 
     // Standard GB/T 1096 Key Length Series Snap Helper
     // Per《机械设计课程设计手册》& GB/T 1096: Flat key length L is 4~6mm shorter than shaft seat length (2~3mm margin at each end)
-    function snapStandardKeyLength(segLen, bKey) {
-      const STD_KEY_LENS = [14, 16, 18, 20, 22, 25, 28, 32, 36, 40, 45, 50, 56, 63, 70, 80, 90, 100, 110, 125, 140, 160, 180, 200, 220, 250, 280, 315, 355, 400, 450, 500];
-      const maxAllow = Math.max(bKey + 2, segLen - 4);
-      let chosen = STD_KEY_LENS[0];
-      for (const L of STD_KEY_LENS) {
-        if (L <= maxAllow) chosen = L;
-        else break;
-      }
-      return chosen;
+    function snapStandardKeyLength(segLen, bKey, isOuterExt) {
+      return snapGB1096KeyLength(segLen, bKey, Boolean(isOuterExt));
     }
 
     // Build the list of individual 2D part sheets: Every Shaft (1..N) + Every Driven Large Gear (1..stages)
@@ -18486,7 +18540,7 @@ Call main()
           const hKeyVal = kwExact ? kwExact.h : 0;
           const t1KeyVal = kwExact ? kwExact.t1 : 0;
           const t2KeyVal = kwExact ? kwExact.t2 : 0;
-          const stdKeyL = cfg.keyway ? snapStandardKeyLength(cfg.length, bKeyVal) : 0;
+          const stdKeyL = cfg.keyway ? snapStandardKeyLength(cfg.length, bKeyVal, cfg.id === 'S1_EXT') : 0;
           const keyMarginLeft = cfg.keyway ? Number(Math.max(1.5, (cfg.length - stdKeyL) * 0.5).toFixed(1)) : 0;
           const segObj = {
             ...cfg,
